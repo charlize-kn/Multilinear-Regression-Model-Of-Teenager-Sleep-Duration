@@ -1,0 +1,383 @@
+---
+output:
+  pdf_document: default
+  html_document: default
+---
+```{r}
+library(tidyverse)
+library(readr)
+library(dplyr)
+library(leaps)
+library(MASS)
+```
+Joy Coded
+
+```{r}
+data <- read.csv("Clean_Teen_Mental_Health_Dataset.csv")
+```
+
+
+Preliminary Modeling
+
+```{r}
+# Initial model
+primary_model<-lm(sleep_hours ~ daily_social_media_hours + screen_time_before_sleep + social_interaction_level + stress_level + anxiety_level + addiction_level + depression_label + daily_social_media_hours*screen_time_before_sleep, data = data) # nolint: line_length_linter.
+plot(primary_model, which = 1)
+plot(primary_model, which = 2)
+plot(data, pch = 18)
+summary(primary_model)
+
+
+
+boxplot(sleep_hours ~ data$depression_label, data = data, main = "Sleep Hours by Depression Level", xlab = "Depression Label", ylab = "Sleep Hours")
+
+boxplot(sleep_hours ~ social_interaction_level, data = data, main = "Sleep Hours by Social Interaction Level", xlab = "Social Interaction Level", ylab = "Sleep Hours")
+
+
+```
+
+
+
+
+Variable Subsetting 
+
+```{r}
+
+
+df1 <- data[, c("sleep_hours", "daily_social_media_hours", "screen_time_before_sleep", "stress_level", "anxiety_level", "addiction_level")]
+
+
+df2 <- data[, c("sleep_hours", "social_interaction_level", "depression_label")]
+
+#quantitative analysis of variables
+pairs(df1, 
+      main = "Pairwise Plot of Quantitative Regression Variables", 
+      pch = 19, 
+      col = rgb(0, 0, 0, 0.05),  
+      cex = 0.3)                # Very tiny dots
+
+#qualitative analysis of variables
+
+ggplot(df2, aes(x = as.factor(depression_label), y = sleep_hours, fill = as.factor(depression_label))) +
+  geom_boxplot() +
+  labs(title = "Distribution of Sleep Hours by Depression Label",
+       x = "Depression Status",
+       y = "Sleep Hours",
+       fill = "Group") +
+  theme_minimal()
+
+
+
+
+ggplot(df2, aes(x = as.factor(social_interaction_level), 
+                 y = sleep_hours, 
+                 fill = as.factor(social_interaction_level))) +
+  geom_boxplot() +
+  labs(title = "Distribution of Sleep Hours by Social Interaction Level",
+       x = "Social Interaction Level",
+       y = "Sleep Hours",
+       fill = "Interaction Level") +
+  theme_minimal()
+```
+
+
+First, lets do some additional cleaning to the data based off the 
+predictor vs. predictor plots; we see distinct groupings for our level
+based predictors and for our depression label, so lets classify these first.
+```{r}
+#change depression label to chr variable
+
+data <- data %>% 
+  mutate(depression_label = as.factor(depression_label))
+data <- data %>% 
+  mutate(across(c(stress_level, anxiety_level, addiction_level), as.factor))
+
+
+
+```
+
+In our predictors vs. predictors plots, all variables that contain the 
+variable name with "level" in it do not have a linear correlation. Instead,
+they are retained in clear groupings, therefore they are re-classified as
+factor variable types, and will include interaction amongst themsleves.
+That is: stress_level, anxiety_level, and addicition_level
+First, identify any outliers in the data
+```{r}
+# 1. Calculate the 25th and 75th percentiles, and the IQR
+Q1 <- quantile(data$sleep_hours, 0.25, na.rm = TRUE)
+Q3 <- quantile(data$sleep_hours, 0.75, na.rm = TRUE)
+IQR_value <- Q3 - Q1
+
+# 2. Define the upper and lower mathematical boundaries
+lower_bound <- Q1 - 1.5 * IQR_value
+upper_bound <- Q3 + 1.5 * IQR_value
+
+# 3. Filter the dataset to keep only values within the boundaries
+cleaned_data <- subset(data, sleep_hours >= lower_bound & sleep_hours <= upper_bound)
+
+```
+
+The number of observations in the original dataset is the same as in the cleaned
+data set, which implies there are no outliers. 
+
+
+
+
+
+
+Next: Applying transformations + training model + model validation
+
+We know that our response variable does not pass normality, so first lets apply
+a box-cox method to transform the y-variable.
+```{r}
+
+bc <- boxcox(primary_model, lambda = seq(-2, 2, 0.1))
+optimal_lambda <- bc$x[which.max(bc$y)] #AI was used here
+print(optimal_lambda)
+```
+
+We found the optimal lambda to be approximately 0.667. With this information, we 
+can apply a polynomial transformation of 0.667 to the response variable.  
+
+
+Next, lets split the data into training and testing data using a simple
+random sampling method.
+```{r}
+# Set seed and split data
+set.seed(302)
+train_index <- sample(seq_len(nrow(data)), size = floor(0.70 * nrow(data)))
+
+train_data <- data[train_index, ]
+test_data  <- data[-train_index, ]
+
+
+```
+
+
+```{r}
+# Model 1: Focused Only on Psychological Evaluation levels
+model_1 <- lm((sleep_hours)^0.667 ~ (anxiety_level*stress_level*addiction_level*
+              depression_label), 
+              data = train_data)
+
+# Model 2: Focused only on Screen Habits 
+model_2 <- lm((sleep_hours)^0.667 ~ daily_social_media_hours + 
+              screen_time_before_sleep,
+              data = train_data)
+
+# Model 3: Focused on Sociological Evaluation levels
+
+model_3 <- lm((sleep_hours)^0.667 ~ social_interaction_level, 
+              data = train_data)
+
+# Model 4: Focused on both Psychological and Sociological Eval Levels
+model_4 <- lm((sleep_hours)^0.667 ~ (anxiety_level*stress_level*
+              addiction_level*depression_label) 
+               + social_interaction_level, 
+              data = train_data)
+
+# Model 5: Focused on both Psychological Eval Levels and Screen Habits
+
+model_5 <- lm((sleep_hours)^0.667 ~ (anxiety_level*stress_level* 
+                addiction_level*depression_label)
+                + daily_social_media_hours +
+                screen_time_before_sleep,
+                data = train_data)
+
+# Model 6: Focused on Sociological Eval Levels and Screen Habits
+model_6 <- lm((sleep_hours)^0.667 ~ social_interaction_level + 
+              daily_social_media_hours + 
+              screen_time_before_sleep, 
+              data = train_data)
+
+# Model 7: The Full Model
+model_7 <- lm((sleep_hours)^0.667 ~ daily_social_media_hours + 
+               screen_time_before_sleep + 
+               social_interaction_level + (stress_level* 
+               anxiety_level*addiction_level* 
+               depression_label), 
+               data = train_data)
+```
+
+```{r}
+
+#compare models based on category of study
+
+anova(model_1, model_4, model_5, model_7) #psyc
+anova(model_2, model_5, model_6, model_7) #screen habits
+anova(model_3, model_4, model_6, model_7) #socio
+
+
+```
+
+The ANOVA table tests find that the simplest nested model is the most sufficient.
+Those are models 1,2, and 3.
+
+
+
+
+```{r}
+
+##AI was used for coding this section
+
+# Function to calculate MSE on test data for a y^(2/3) transformed Y model
+get_mse_power <- function(model, test_df) {
+  # 1. Generate predictions (these will be on the y^(2/3) scale)
+  transformed_preds <- predict(model, newdata = test_df)
+  
+  # 2. Back-transform predictions to the original scale by raising to power of 3/2
+  actual_preds <- (transformed_preds)^(1/0.667)
+  
+  # 3. Calculate MSE relative to true, untransformed sleep hours
+  mse <- (mean((test_df$sleep_hours - actual_preds)^2, na.rm = TRUE))
+  return(mse)
+}
+
+# Compare predictive power across your test group
+cat("Model 1 Test MSE:", get_mse_power(model_1, test_data), "\n")
+cat("Model 2 Test MSE:", get_mse_power(model_2, test_data), "\n")
+cat("Model 3 Test MSE:", get_mse_power(model_3, test_data), "\n")
+
+
+```
+we get the error output: Warning in predict.lm(model, newdata = test_df) :
+  prediction from rank-deficient fit; attr(*, "non-estim") has doubtful cases. 
+  this indicates we need to check for multicollineraity. 
+```{r}
+#uncomment to see results
+#summary(model_1)$aliased
+
+```
+we see that too many interactions addiction_level and depression_label that contribute to multicollinearity, which negatively affects the model and adds noise to model_1, so lets update this. 
+```{r}
+
+
+model_1_update <-  lm(
+  (sleep_hours^(0.667)) ~ (stress_level*anxiety_level) + addiction_level + depression_label,
+  data = train_data)
+
+#uncomment to verify model_1_update aliased. no multicollinearity exists anymore.
+#summary(model_1_update)$aliased
+```
+
+
+Next, lets re-run the MSE with model_1_update
+```{r}
+cat("Model 1 Updated Test MSE:", get_mse_power(model_1_update, test_data), "\n")
+cat("Model 2 Test MSE:", get_mse_power(model_2, test_data), "\n")
+cat("Model 3 Test MSE:", get_mse_power(model_3, test_data), "\n")
+
+```
+
+Finally, let's verify all 3 models' linear model assumptions and select the best model
+First: Under the test data
+```{r}
+model_a <- lm(
+   (sleep_hours^(0.667)) ~ (stress_level*anxiety_level) + addiction_level + depression_label,
+  data = test_data) #trained off model_1_updated
+model_b <- lm((sleep_hours)^0.667 ~ daily_social_media_hours + 
+              screen_time_before_sleep,
+              data = test_data) #trained off model_2
+
+model_c <- lm((sleep_hours)^0.667 ~ social_interaction_level, 
+              data = test_data) #trained off model_3
+
+```
+
+```{r}
+plot(model_a, which = 1)
+plot(model_a, which = 2)
+plot(model_a, which = 4)
+plot(model_b, which = 1)
+plot(model_b, which = 2)
+plot(model_b, which = 4)
+plot(model_c, which = 1)
+plot(model_c, which = 2)
+plot(model_c, which = 4)
+```
+now, under all the data:
+```{r}
+model_a_all <- lm(
+   (sleep_hours^(0.667)) ~ (stress_level*anxiety_level) + addiction_level + depression_label,
+  data = data) #trained off model_1_updated
+model_b_all <- lm((sleep_hours)^0.667 ~ daily_social_media_hours + 
+              screen_time_before_sleep,
+              data = data) #trained off model_2
+
+model_c_all <- lm((sleep_hours)^0.667 ~ social_interaction_level, 
+              data = data) #trained off model_3
+```
+
+```{r}
+plot(model_a_all, which = 1)
+plot(model_a_all, which = 2)
+plot(model_a_all, which = 4)
+plot(model_b_all, which = 1)
+plot(model_b_all, which = 2)
+plot(model_b_all, which = 4)
+plot(model_c_all, which = 1)
+plot(model_c_all, which = 2)
+plot(model_c_all, which = 4)
+```
+
+```{r}
+cat("Model A With All Data MSE:", get_mse_power(model_a_all, data), "\n")
+cat("Model B With All Data MSE:", get_mse_power(model_b_all, data), "\n")
+cat("Model C With All Data MSE:", get_mse_power(model_c_all, data), "\n")
+```
+
+```{r}
+true_treshold <- var(data$sleep_hours, na.rm =  TRUE)
+```
+
+
+Conclusion: the final model is:  (sleep_hours^(0.667)) ~ (stress_level*anxiety_level) + addiction_level + depression_label
+```{r}
+summary(model_a_all)
+```
+
+Final Model Assessment
+```{r}
+
+
+
+#Confidence Interval
+confint(model_a_all)
+
+#MODEL ASSESSMENT
+#Final Model
+r_squared <- summary(model_a_all)$r.squared
+adj_r_squared <- summary(model_a_all)$adj.r.squared
+aic_value <- AIC(model_a_all)
+bic_value <- BIC(model_a_all)
+r_squared #4.979% of the variance in sleep_hours^(0.667) is explained by the model.
+adj_r_squared #4.581% of the variance in sleep_hours^(0.667) is explained by the model, adjusted for the number of predictors.
+aic_value 
+bic_value
+
+#2nd model
+modelb <- lm((sleep_hours^0.667) ~ daily_social_media_hours + screen_time_before_sleep, data = data)  # nolint
+summary(modelb)
+r_squared2 <- summary(modelb)$r.squared
+adj_r_squared2 <- summary(modelb)$adj.r.squared
+aic_value2 <- AIC(modelb)
+bic_value2 <- BIC(modelb)
+r_squared2
+adj_r_squared2
+aic_value2
+bic_value2
+
+#3rd model
+modelc <- lm((sleep_hours)^0.667 ~ social_interaction_level, data = data)
+summary(modelc)
+r_squared3 <- summary(modelc)$r.squared
+adj_r_squared3 <- summary(modelc)$adj.r.squared
+aic_value3 <- AIC(modelc)
+bic_value3 <- BIC(modelc)
+r_squared3
+adj_r_squared3
+aic_value3
+bic_value3
+
+```
+AI Generative Statement: The Google Gemini AI model was employed during the data analysis coding phase to troubleshoot R box-plot syntax errors and to generate an automated function to optimally compute Mean Squared Error (MSE) across multiple model outputs.
